@@ -2,6 +2,10 @@
 
 DevState is an authenticated, cloud-ready and self-hostable engineering workspace. It combines Next.js/TypeScript, Clerk identity, Django REST Framework and PostgreSQL for production persistence. Repository telemetry, focus sessions, event history, recovery snapshots, domain/DNS monitoring, hosting checks and AI subscription renewal tracking are retained.
 
+## Product capabilities
+
+The authenticated dashboard includes a capability centre at `/dashboard/capabilities`, cataloguing the 15 planned engineering OS modules and their readiness. See `docs/15-MODULE-IMPLEMENTATION-PLAN.md` for module contracts, security requirements, API proposals and delivery phases. The catalogue distinguishes existing foundations from integrations and planned work; it does not claim every module is already operational.
+
 ## Architecture
 
 - `frontend/`: Next.js 16 App Router, Clerk 7 and a same-origin authenticated API proxy using the Next.js `proxy.ts` convention.
