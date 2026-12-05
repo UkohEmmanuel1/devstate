@@ -7,9 +7,37 @@ import { Activity, Bell, BellRing, Check, CircleAlert, Code2, Command, GitBranch
 const API = "/api/backend";
 type Project = {id:number;name:string;path:string;branch:string|null;dirty_paths:string[];commit:string|null};
 type Event = {id:number;source:string;title:string;message:string;priority:number;created_at:string};
-const asList=(value:any):any[]=>Array.isArray(value)?value:Array.isArray(value?.results)?value.results:Array.isArray(value?.data)?value.data:[];
-const normalizeProject=(p:any):Project=>({id:Number(p?.id??0),name:String(p?.name??p?.repository??"Untitled repository"),path:String(p?.path??p?.root??""),branch:p?.branch==null?null:String(p.branch),dirty_paths:Array.isArray(p?.dirty_paths)?p.dirty_paths.filter((x:any)=>typeof x==="string"):[],commit:p?.commit==null?null:String(p.commit)});
-const normalizeEvent=(e:any):Event=>({id:Number(e?.id??0),source:String(e?.source??"system"),title:String(e?.title??"Activity"),message:String(e?.message??e?.description??""),priority:Number(e?.priority??3),created_at:String(e?.created_at??new Date().toISOString())});
+type ApiRecord = Record<string, unknown>;
+const isRecord = (value: unknown): value is ApiRecord =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const asList = (value: unknown): ApiRecord[] => {
+  if (Array.isArray(value)) return value.filter(isRecord);
+  if (!isRecord(value)) return [];
+  if (Array.isArray(value.results)) return value.results.filter(isRecord);
+  if (Array.isArray(value.data)) return value.data.filter(isRecord);
+  return [];
+};
+
+const normalizeProject = (project: ApiRecord): Project => ({
+  id: Number(project.id ?? 0),
+  name: String(project.name ?? project.repository ?? "Untitled repository"),
+  path: String(project.path ?? project.root ?? ""),
+  branch: project.branch == null ? null : String(project.branch),
+  dirty_paths: Array.isArray(project.dirty_paths)
+    ? project.dirty_paths.filter((path): path is string => typeof path === "string")
+    : [],
+  commit: project.commit == null ? null : String(project.commit),
+});
+
+const normalizeEvent = (event: ApiRecord): Event => ({
+  id: Number(event.id ?? 0),
+  source: String(event.source ?? "system"),
+  title: String(event.title ?? "Activity"),
+  message: String(event.message ?? event.description ?? ""),
+  priority: Number(event.priority ?? 3),
+  created_at: String(event.created_at ?? new Date().toISOString()),
+});
 export default function Dashboard(){
  const { user } = useUser();
  const router = useRouter();
@@ -17,7 +45,7 @@ export default function Dashboard(){
  const [connected,setConnected]=useState(false),[phoneReady,setPhoneReady]=useState(false),[focus,setFocus]=useState(false),[ntfyTopic,setNtfyTopic]=useState("");
  const [search,setSearch]=useState(""),[notice,setNotice]=useState(""),[phoneOpen,setPhoneOpen]=useState(false),[busy,setBusy]=useState(false);
  const request=useCallback(async(path:string,init?:RequestInit)=>{const r=await fetch(API+path,{...init,headers:{"Content-Type":"application/json",...(init?.headers||{})},cache:"no-store"});if(!r.ok){const body=await r.json().catch(()=>({}));if(r.status===401){router.replace("/sign-in");throw new Error("Your session has expired.");}throw new Error(typeof body?.detail==="string"?body.detail:`API request failed (${r.status})`);}return r.json().catch(()=>null);},[router]);
- const refresh=useCallback(async()=>{const paths=["/projects/","/events/","/focus/","/health/","/notifications/config/"];const values=await Promise.allSettled(paths.map(path=>request(path)));const pick=(i:number)=>values[i].status==="fulfilled"?values[i].value:null;const projectData=pick(0),eventData=pick(1),focusData=pick(2),healthData=pick(3),notificationData=pick(4);setProjects(asList(projectData).map(normalizeProject));setEvents(asList(eventData).map(normalizeEvent));setFocus(Boolean(focusData?.active));setPhoneReady(Boolean(notificationData?.configured));setNtfyTopic(typeof notificationData?.topic==="string"?notificationData.topic:"");setConnected(Boolean(healthData));},[request]);
+ const refresh=useCallback(async()=>{const paths=["/projects/","/events/","/focus/","/health/","/notifications/config/"];const values=await Promise.allSettled(paths.map(path=>request(path)));const pick=(i:number)=>values[i].status==="fulfilled"?values[i].value:null;const projectData=pick(0),eventData=pick(1),focusData=pick(2),healthData=pick(3),notificationData=pick(4);setProjects(asList(projectData).map(normalizeProject));setEvents(asList(eventData).map(normalizeEvent));setFocus(Boolean(isRecord(focusData) && focusData.active));setPhoneReady(Boolean(isRecord(notificationData) && notificationData.configured));setNtfyTopic(isRecord(notificationData) && typeof notificationData.topic==="string"?notificationData.topic:"");setConnected(Boolean(healthData));},[request]);
  useEffect(()=>{const initial=window.setTimeout(()=>void refresh(),0);const timer=window.setInterval(()=>void refresh(),15000);return()=>{window.clearTimeout(initial);window.clearInterval(timer);};},[refresh]);
  async function act(path:string){setBusy(true);try{const result=await request(path,{method:"POST"});setNotice(path.includes("notifications")?(result.accepted_by_ntfy?"Test notification accepted. Check your phone.":"Notification sent."):"DevState updated.");await refresh();}catch(e){setNotice(e instanceof Error?e.message:"Action failed");}finally{setBusy(false);}}
  const visible=useMemo(()=>projects.filter(p=>(p.name+" "+p.path+" "+(p.branch||"")).toLowerCase().includes(search.toLowerCase())),[projects,search]);
@@ -40,7 +68,7 @@ export default function Dashboard(){
  <div className="grid gap-3 lg:grid-cols-2">{visible.map(p=><article key={p.id} className="rounded-xl border border-[#26313f] bg-gradient-to-br from-[#141c27] to-[#0f141c] p-4"><div className="flex justify-between"><span className="rounded-lg bg-[#1c3046] p-2 text-blue-200"><Code2 size={18}/></span><span className="font-mono text-[8px] text-amber-300">{(p.dirty_paths?.length||0)?(p.dirty_paths?.length||0)+" CHANGES":"CLEAN"}</span></div><h3 className="mt-4 text-sm font-semibold">{p.name}</h3><p className="mt-1 truncate font-mono text-[9px] text-slate-500">{p.path}</p><div className="my-4 flex gap-5 font-mono text-[9px] text-slate-400"><span><GitBranch className="mr-1 inline" size={12}/>{p.branch||"detached"}</span><span><Github className="mr-1 inline" size={12}/>{p.commit||"No commit"}</span></div><div className="flex justify-between border-t border-[#293340] pt-3 text-[9px] text-slate-500"><span>{(p.dirty_paths?.length||0)+" uncommitted paths"}</span><button onClick={()=>setNotice((p.dirty_paths||[]).join(" · ")||"Working tree clean")} className="text-blue-300">View details ↗</button></div></article>)}</div></section>
  <section className="grid gap-4 xl:grid-cols-[1.5fr_.85fr]"><div id="activity" className="rounded-xl border border-[#26313f] bg-[#111720] p-5"><p className="font-mono text-[9px] tracking-[.2em] text-blue-300">LIVE TELEMETRY</p><h2 className="mb-4 mt-2 text-lg font-semibold">Recent activity</h2>{events.slice(0,50).map(e=><div key={e.id} className="flex items-center gap-3 border-t border-[#27313d] py-3"><span className="rounded-lg bg-emerald-950/50 p-2 text-emerald-300">{e.priority<=1?<CircleAlert size={15}/>:<Check size={15}/>}</span><div className="min-w-0 flex-1"><b className="text-[11px]">{e.title}</b><p className="truncate text-[10px] text-slate-400">{e.message}</p><small className="font-mono text-[8px] text-slate-500">{e.source} · {new Date(e.created_at).toLocaleTimeString()}</small></div><span className="font-mono text-[8px] text-blue-200">P{e.priority}</span></div>)}</div>
  <div className="space-y-4"><div className="rounded-xl border border-[#26313f] bg-[#111720] p-5"><p className="font-mono text-[9px] tracking-widest text-blue-300">QUICK ACTIONS</p><h2 className="mb-3 mt-2 text-lg font-semibold">Workspace controls</h2><button onClick={()=>act("/snapshots/")} className="flex w-full gap-3 border-t border-[#283340] py-3 text-left text-[10px]"><ShieldCheck size={15}/>Save recovery snapshots</button><button onClick={()=>act("/notifications/test/")} className="flex w-full gap-3 border-t border-[#283340] py-3 text-left text-[10px]"><Smartphone size={15}/>Send phone test</button><button onClick={()=>setNotice("Terminal integration is planned for a later milestone.")} className="flex w-full gap-3 border-t border-[#283340] py-3 text-left text-[10px]"><Terminal size={15}/>Open local terminal</button></div><div className="rounded-xl border border-[#304965] bg-[#182b40] p-5"><BellRing className="text-blue-200"/><h3 className="mt-4 text-sm font-semibold">Stay in the loop.</h3><p className="my-2 text-[10px] leading-6 text-slate-400">Critical build failures, server errors and agent alerts can reach your phone.</p><button onClick={()=>setPhoneOpen(true)} className="text-[10px] text-blue-300">Configure notifications →</button></div></div></section>
- <footer className="flex justify-between border-t border-[#222d3a] pt-5 font-mono text-[8px] tracking-widest text-slate-600"><span>DEVSTATE 0.2.0</span><span>AUTHENTICATED CLOUD WORKSPACE</span></footer>
+ <footer className="flex justify-between border-t border-[#222d3a] pt-5 font-mono text-[8px] tracking-widest text-slate-600"><span>DEVSTATE 0.3.0</span><span>AUTHENTICATED CLOUD WORKSPACE</span></footer>
  </div></main>
  {phoneOpen&&<div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-5" onClick={()=>setPhoneOpen(false)}><section className="relative w-full max-w-md rounded-2xl border border-[#38506a] bg-[#141e2a] p-6" onClick={e=>e.stopPropagation()}><button onClick={()=>setPhoneOpen(false)} className="absolute right-5 top-5"><X size={18}/></button><Smartphone className="mb-4 text-blue-300"/><p className="font-mono text-[9px] tracking-widest text-blue-300">PHONE PUSH CHANNEL</p><h2 className="mt-2 text-xl font-semibold">Notifications on your phone</h2><p className="my-3 text-xs leading-6 text-slate-400">Install ntfy on your phone and subscribe to this account-specific topic:</p><p className="my-4 rounded-lg border border-[#29394b] bg-[#0e151f] p-3 text-[10px] text-slate-400">{connected?"Django API reachable.":"Django API is not reachable."} {phoneReady?ntfyTopic:"ntfy topic is not configured."}</p><button disabled={!connected||!phoneReady||busy} onClick={()=>{setPhoneOpen(false);void act("/notifications/test/");}} className="w-full rounded-lg bg-blue-400 p-3 text-xs font-semibold text-slate-950 disabled:opacity-40"><BellRing className="mr-2 inline" size={15}/>Send test notification</button><a className="mt-4 block text-center text-[10px] text-blue-300" href="https://ntfy.sh/" target="_blank" rel="noreferrer">Open ntfy website ↗</a></section></div>}
  {notice&&<button onClick={()=>setNotice("")} className="fixed bottom-5 right-5 z-[60] max-w-md rounded-lg border border-emerald-900 bg-[#172a20] px-4 py-3 text-left text-xs text-emerald-100 shadow-2xl">{notice} <X className="ml-3 inline" size={13}/></button>}
