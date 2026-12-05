@@ -7,9 +7,37 @@ import { Activity, Bell, BellRing, Check, CircleAlert, Code2, Command, GitBranch
 const API = "/api/backend";
 type Project = {id:number;name:string;path:string;branch:string|null;dirty_paths:string[];commit:string|null};
 type Event = {id:number;source:string;title:string;message:string;priority:number;created_at:string};
-const asList=(value:any):any[]=>Array.isArray(value)?value:Array.isArray(value?.results)?value.results:Array.isArray(value?.data)?value.data:[];
-const normalizeProject=(p:any):Project=>({id:Number(p?.id??0),name:String(p?.name??p?.repository??"Untitled repository"),path:String(p?.path??p?.root??""),branch:p?.branch==null?null:String(p.branch),dirty_paths:Array.isArray(p?.dirty_paths)?p.dirty_paths.filter((x:any)=>typeof x==="string"):[],commit:p?.commit==null?null:String(p.commit)});
-const normalizeEvent=(e:any):Event=>({id:Number(e?.id??0),source:String(e?.source??"system"),title:String(e?.title??"Activity"),message:String(e?.message??e?.description??""),priority:Number(e?.priority??3),created_at:String(e?.created_at??new Date().toISOString())});
+type ApiRecord = Record<string, unknown>;
+const isRecord = (value: unknown): value is ApiRecord =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const asList = (value: unknown): ApiRecord[] => {
+  if (Array.isArray(value)) return value.filter(isRecord);
+  if (!isRecord(value)) return [];
+  if (Array.isArray(value.results)) return value.results.filter(isRecord);
+  if (Array.isArray(value.data)) return value.data.filter(isRecord);
+  return [];
+};
+
+const normalizeProject = (project: ApiRecord): Project => ({
+  id: Number(project.id ?? 0),
+  name: String(project.name ?? project.repository ?? "Untitled repository"),
+  path: String(project.path ?? project.root ?? ""),
+  branch: project.branch == null ? null : String(project.branch),
+  dirty_paths: Array.isArray(project.dirty_paths)
+    ? project.dirty_paths.filter((path): path is string => typeof path === "string")
+    : [],
+  commit: project.commit == null ? null : String(project.commit),
+});
+
+const normalizeEvent = (event: ApiRecord): Event => ({
+  id: Number(event.id ?? 0),
+  source: String(event.source ?? "system"),
+  title: String(event.title ?? "Activity"),
+  message: String(event.message ?? event.description ?? ""),
+  priority: Number(event.priority ?? 3),
+  created_at: String(event.created_at ?? new Date().toISOString()),
+});
 export default function Dashboard(){
  const { user } = useUser();
  const router = useRouter();
@@ -17,7 +45,7 @@ export default function Dashboard(){
  const [connected,setConnected]=useState(false),[phoneReady,setPhoneReady]=useState(false),[focus,setFocus]=useState(false),[ntfyTopic,setNtfyTopic]=useState("");
  const [search,setSearch]=useState(""),[notice,setNotice]=useState(""),[phoneOpen,setPhoneOpen]=useState(false),[busy,setBusy]=useState(false);
  const request=useCallback(async(path:string,init?:RequestInit)=>{const r=await fetch(API+path,{...init,headers:{"Content-Type":"application/json",...(init?.headers||{})},cache:"no-store"});if(!r.ok){const body=await r.json().catch(()=>({}));if(r.status===401){router.replace("/sign-in");throw new Error("Your session has expired.");}throw new Error(typeof body?.detail==="string"?body.detail:`API request failed (${r.status})`);}return r.json().catch(()=>null);},[router]);
- const refresh=useCallback(async()=>{const paths=["/projects/","/events/","/focus/","/health/","/notifications/config/"];const values=await Promise.allSettled(paths.map(path=>request(path)));const pick=(i:number)=>values[i].status==="fulfilled"?values[i].value:null;const projectData=pick(0),eventData=pick(1),focusData=pick(2),healthData=pick(3),notificationData=pick(4);setProjects(asList(projectData).map(normalizeProject));setEvents(asList(eventData).map(normalizeEvent));setFocus(Boolean(focusData?.active));setPhoneReady(Boolean(notificationData?.configured));setNtfyTopic(typeof notificationData?.topic==="string"?notificationData.topic:"");setConnected(Boolean(healthData));},[request]);
+ const refresh=useCallback(async()=>{const paths=["/projects/","/events/","/focus/","/health/","/notifications/config/"];const values=await Promise.allSettled(paths.map(path=>request(path)));const pick=(i:number)=>values[i].status==="fulfilled"?values[i].value:null;const projectData=pick(0),eventData=pick(1),focusData=pick(2),healthData=pick(3),notificationData=pick(4);setProjects(asList(projectData).map(normalizeProject));setEvents(asList(eventData).map(normalizeEvent));setFocus(Boolean(isRecord(focusData) && focusData.active));setPhoneReady(Boolean(isRecord(notificationData) && notificationData.configured));setNtfyTopic(isRecord(notificationData) && typeof notificationData.topic==="string"?notificationData.topic:"");setConnected(Boolean(healthData));},[request]);
  useEffect(()=>{const initial=window.setTimeout(()=>void refresh(),0);const timer=window.setInterval(()=>void refresh(),15000);return()=>{window.clearTimeout(initial);window.clearInterval(timer);};},[refresh]);
  async function act(path:string){setBusy(true);try{const result=await request(path,{method:"POST"});setNotice(path.includes("notifications")?(result.accepted_by_ntfy?"Test notification accepted. Check your phone.":"Notification sent."):"DevState updated.");await refresh();}catch(e){setNotice(e instanceof Error?e.message:"Action failed");}finally{setBusy(false);}}
  const visible=useMemo(()=>projects.filter(p=>(p.name+" "+p.path+" "+(p.branch||"")).toLowerCase().includes(search.toLowerCase())),[projects,search]);
